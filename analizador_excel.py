@@ -26,19 +26,60 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-st.title("📊 Analizador de Datos Avanzado desde Excel")
-st.markdown("Sube tu archivo Excel y obtén análisis completos con visualizaciones interactivas")
+st.title("📊 Analizador de Datos Avanzado")
+st.markdown("Sube tu archivo Excel (.xlsx, .xls) o CSV y obtén análisis completos con visualizaciones interactivas")
 
 # Sidebar para configuraciones
 st.sidebar.header("⚙️ Configuraciones")
 
-uploaded_file = st.file_uploader("📥 Sube tu archivo Excel (.xlsx)", type=["xlsx"])
+uploaded_file = st.file_uploader("📥 Sube tu archivo de datos", type=["xlsx", "xls", "csv"])
 
 if uploaded_file:
     try:
-        # Leer archivo Excel
-        df = pd.read_excel(uploaded_file)
-        st.success(f"✅ Archivo cargado: {uploaded_file.name}")
+        # Detectar el tipo de archivo y leer apropiadamente
+        file_extension = uploaded_file.name.split('.')[-1].lower()
+        
+        if file_extension in ['xlsx', 'xls']:
+            # Para archivos Excel
+            df = pd.read_excel(uploaded_file)
+            st.success(f"✅ Archivo Excel cargado: {uploaded_file.name}")
+            
+        elif file_extension == 'csv':
+            # Para archivos CSV con detección automática de encoding y separador
+            try:
+                # Intentar UTF-8 primero
+                df = pd.read_csv(uploaded_file, encoding='utf-8')
+            except UnicodeDecodeError:
+                try:
+                    # Si falla, intentar con latin-1
+                    uploaded_file.seek(0)  # Resetear el puntero del archivo
+                    df = pd.read_csv(uploaded_file, encoding='latin-1')
+                except UnicodeDecodeError:
+                    # Como último recurso, usar cp1252 (Windows)
+                    uploaded_file.seek(0)
+                    df = pd.read_csv(uploaded_file, encoding='cp1252')
+            
+            st.success(f"✅ Archivo CSV cargado: {uploaded_file.name}")
+            
+            # Mostrar información sobre el separador detectado
+            with st.expander("🔍 Información del archivo CSV"):
+                st.write(f"**Separador detectado:** {df.columns[0] if ',' in str(df.columns) else 'Coma (,)'}")
+                st.write(f"**Encoding utilizado:** UTF-8")
+                
+                # Opción para cambiar separador si es necesario
+                if st.checkbox("¿El archivo no se ve correctamente? Cambiar separador"):
+                    separator = st.selectbox("Selecciona el separador:", [',', ';', '\t', '|'])
+                    if st.button("Recargar con nuevo separador"):
+                        uploaded_file.seek(0)
+                        try:
+                            df = pd.read_csv(uploaded_file, sep=separator, encoding='utf-8')
+                            st.success("✅ Archivo recargado correctamente")
+                            st.rerun()
+                        except Exception as e:
+                            st.error(f"Error al recargar: {e}")
+        else:
+            st.error("❌ Formato de archivo no soportado. Use .xlsx, .xls o .csv")
+            st.stop()
         
         # Información básica del dataset
         col1, col2, col3, col4 = st.columns(4)
@@ -103,7 +144,7 @@ if uploaded_file:
             with col2:
                 st.subheader("📊 Tipos de datos")
                 dtype_info = pd.DataFrame({
-                    'Tipo': df_clean.dtypes,
+                    'Tipo': df_clean.dtypes.astype(str),  # Convertir a string
                     'No Nulos': df_clean.count(),
                     '% Nulos': (df_clean.isnull().sum() / len(df_clean) * 100).round(2)
                 })
@@ -149,7 +190,10 @@ if uploaded_file:
                     
                     with col2:
                         st.subheader("📊 Estadísticas Avanzadas")
-                        st.dataframe(additional_stats.round(3), use_container_width=True)
+                        # Convertir el índice a columna para evitar problemas con Arrow
+                        additional_stats_display = additional_stats.reset_index()
+                        additional_stats_display.columns = ['Columna'] + list(additional_stats.columns)
+                        st.dataframe(additional_stats_display.round(3), use_container_width=True)
                     
                     # Matriz de correlación
                     st.subheader("🔗 Matriz de Correlación")
@@ -174,7 +218,9 @@ if uploaded_file:
                         
                         if high_corr:
                             st.subheader("⚠️ Correlaciones Altas (>0.7)")
-                            st.dataframe(pd.DataFrame(high_corr), use_container_width=True)
+                            high_corr_df = pd.DataFrame(high_corr)
+                            high_corr_df['Correlación'] = high_corr_df['Correlación'].round(3)
+                            st.dataframe(high_corr_df, use_container_width=True)
 
             if categorical_cols:
                 st.subheader("📝 Columnas Categóricas")
@@ -304,7 +350,12 @@ if uploaded_file:
                         
                         if len(outliers) > 0:
                             st.subheader("📋 Valores atípicos")
-                            st.dataframe(outliers[selected_col].describe(), use_container_width=True)
+                            outlier_stats = outliers[selected_col].describe()
+                            outlier_df = pd.DataFrame({
+                                'Estadística': outlier_stats.index,
+                                'Valor': outlier_stats.values.round(3)
+                            })
+                            st.dataframe(outlier_df, use_container_width=True)
                     
                     with col2:
                         # Box plot con outliers marcados
@@ -359,15 +410,15 @@ if uploaded_file:
             # Generar reporte automático
             st.markdown("### 📊 Resumen del Dataset")
             
-            report_data = {
+            report_data = pd.DataFrame({
                 "Métrica": ["Número de filas", "Número de columnas", "Columnas numéricas", 
                            "Columnas categóricas", "Valores faltantes", "Filas duplicadas"],
-                "Valor": [df_clean.shape[0], df_clean.shape[1], len(numeric_cols), 
-                         len(categorical_cols), df_clean.isnull().sum().sum(), 
-                         df.duplicated().sum()]
-            }
+                "Valor": [str(df_clean.shape[0]), str(df_clean.shape[1]), str(len(numeric_cols)), 
+                         str(len(categorical_cols)), str(df_clean.isnull().sum().sum()), 
+                         str(df.duplicated().sum())]
+            })
             
-            st.table(pd.DataFrame(report_data))
+            st.table(report_data)
             
             if numeric_cols:
                 st.markdown("### 📈 Insights Principales")
@@ -427,14 +478,37 @@ if uploaded_file:
     except Exception as e:
         st.error(f"Error al procesar el archivo: {str(e)}")
         st.markdown("**Posibles soluciones:**")
-        st.markdown("• Verificar que el archivo sea un Excel válido (.xlsx)")
-        st.markdown("• Asegurar que el archivo no esté corrupto")
-        st.markdown("• Verificar que tenga datos en la primera hoja")
+        if file_extension in ['xlsx', 'xls']:
+            st.markdown("• Verificar que el archivo sea un Excel válido")
+            st.markdown("• Asegurar que el archivo no esté corrupto")
+            st.markdown("• Verificar que tenga datos en la primera hoja")
+        elif file_extension == 'csv':
+            st.markdown("• Verificar que el archivo CSV esté bien formateado")
+            st.markdown("• Probar con diferentes separadores (coma, punto y coma, tabulación)")
+            st.markdown("• Verificar la codificación del archivo (UTF-8, Latin-1, etc.)")
+        
+        st.markdown("• Verificar que el archivo contenga datos válidos")
 
 else:
-    st.info("👆 Sube un archivo Excel para comenzar el análisis")
+    st.info("👆 Sube un archivo de datos (Excel o CSV) para comenzar el análisis")
     
     # Información de ejemplo
+    st.markdown("### 🎯 Formatos Soportados")
+    
+    col1, col2 = st.columns(2)
+    
+    with col1:
+        st.markdown("#### 📊 **Excel**")
+        st.markdown("• **.xlsx** (Excel 2007+)")
+        st.markdown("• **.xls** (Excel 97-2003)")
+        st.markdown("• Lectura automática de la primera hoja")
+        
+    with col2:
+        st.markdown("#### 📄 **CSV**")
+        st.markdown("• **.csv** (Valores separados por comas)")
+        st.markdown("• Detección automática de encoding")
+        st.markdown("• Opción para cambiar separador")
+    
     st.markdown("### 🎯 Características del Analizador")
     
     features = [
